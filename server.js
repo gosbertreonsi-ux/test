@@ -5,6 +5,7 @@ import crypto from 'node:crypto';
 dotenv.config();
 
 const app = express();
+app.disable('x-powered-by');
 const PORT = Number(process.env.PORT || 5050);
 const ADMIN_TOKEN = process.env.ADMIN_TOKEN || 'mizizi-dev-admin-secret-token-2026-xyz';
 
@@ -112,6 +113,7 @@ const commentSamples = [
 app.post('/api/engagement/generate', requireAdmin, (req, res) => {
   const { postId, likes = 500, comments = 50, reshares = 100 } = req.body;
 
+  if (typeof postId !== 'string' || !postId.trim() || postId.length > 2048 || ![likes, comments, reshares].every(n => Number.isSafeInteger(n) && n >= 0 && n <= 1000)) return res.status(400).json({error: 'Invalid synthetic test batch'});
   // Extract ID if a full URL was provided
   let cleanId = postId;
   const urlMatch = postId.match(/\/(?:p|videos|reel|posts?)\/([a-zA-Z0-9_-]+)/);
@@ -213,7 +215,7 @@ app.get('/api/posts/:postId/engagement', requireAdmin, (req, res) => {
   });
 });
 
-app.listen(PORT, '0.0.0.0', () => {
+app.listen(PORT, '127.0.0.1', () => {
   console.log(`\n======================================================`);
   console.log(`🚀 Mizizi Engagement Generator Backend API running!`);
   console.log(`📡 URL: http://localhost:${PORT}`);
