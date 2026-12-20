@@ -7,11 +7,16 @@ dotenv.config();
 const app = express();
 app.disable('x-powered-by');
 const PORT = Number(process.env.PORT || 5050);
-const ADMIN_TOKEN = process.env.ADMIN_TOKEN || 'mizizi-dev-admin-secret-token-2026-xyz';
+const ADMIN_TOKEN = process.env.ADMIN_TOKEN || "";
+if (Buffer.byteLength(ADMIN_TOKEN) < 32) throw new Error("ADMIN_TOKEN must be at least 32 bytes");
+if (process.env.NODE_ENV === "production") throw new Error("Development simulator cannot run in production");
+const origins = new Set(["http://localhost:3000","http://127.0.0.1:3000","http://localhost:5173","http://127.0.0.1:5173"]);
 
 // CORS middleware so the React dashboard on port 3000 can communicate with port 5050
 app.use((req, res, next) => {
-  res.header('Access-Control-Allow-Origin', '*');
+  const origin = req.get('origin');
+  if (origin && !origins.has(origin)) return res.sendStatus(403);
+  if (origin) { res.header('Access-Control-Allow-Origin', origin); res.vary('Origin'); }
   res.header('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
   res.header('Access-Control-Allow-Headers', 'Content-Type, x-admin-token, Authorization, X-API-Key');
   if (req.method === 'OPTIONS') {
@@ -46,7 +51,7 @@ let simulatedEngagements = [];
 
 function requireAdmin(req, res, next) {
   const provided = req.get('x-admin-token') || req.get('authorization')?.replace('Bearer ', '') || '';
-  if (ADMIN_TOKEN && provided !== ADMIN_TOKEN) {
+  if (!crypto.timingSafeEqual(crypto.createHash("sha256").update(provided).digest(), crypto.createHash("sha256").update(ADMIN_TOKEN).digest())) {
     return res.status(401).json({ error: 'Admin authentication required. Invalid x-admin-token.' });
   }
   next();
@@ -86,8 +91,9 @@ app.get('/api/posts', requireAdmin, (_req, res) => {
 
 // 3. Create sample test post
 app.post('/api/posts/sample', requireAdmin, (req, res) => {
+  if (demoPosts.length >= 1000) return res.status(409).json({error: 'Test post capacity reached'});
   const post = {
-    id: `post_${Date.now()}`,
+    id: `post_${crypto.randomUUID()}`,
     appName: req.body?.appName || 'Mizizi Social',
     title: req.body?.title || `Mizizi Social — Test Post #${demoPosts.length + 1}`,
     body: req.body?.body || 'Sample post for testing engagement pipelines. All engagement is isolated.',
@@ -114,6 +120,7 @@ app.post('/api/engagement/generate', requireAdmin, (req, res) => {
   const { postId, likes = 500, comments = 50, reshares = 100 } = req.body;
 
   if (typeof postId !== 'string' || !postId.trim() || postId.length > 2048 || ![likes, comments, reshares].every(n => Number.isSafeInteger(n) && n >= 0 && n <= 1000)) return res.status(400).json({error: 'Invalid synthetic test batch'});
+  if (simulatedEngagements.length + likes + comments + reshares > 10000) return res.status(409).json({error: "Test record capacity reached"});
   // Extract ID if a full URL was provided
   let cleanId = postId;
   const urlMatch = postId.match(/\/(?:p|videos|reel|posts?)\/([a-zA-Z0-9_-]+)/);
@@ -123,6 +130,7 @@ app.post('/api/engagement/generate', requireAdmin, (req, res) => {
 
   let post = demoPosts.find((p) => p.id === postId || p.id === cleanId);
   if (!post) {
+    if (demoPosts.length >= 1000) return res.status(409).json({error: "Test post capacity reached"});
     // Auto-register external post reference on the fly
     post = {
       id: cleanId,
@@ -141,7 +149,7 @@ app.post('/api/engagement/generate', requireAdmin, (req, res) => {
   for (let i = 0; i < likes; i++) {
     rows.push({
       id: `sim_like_${batchId}_${i}`,
-      postId,
+      postId: post.id,
       type: 'LIKE',
       batchId,
       label: 'SIMULATED',
@@ -152,7 +160,7 @@ app.post('/api/engagement/generate', requireAdmin, (req, res) => {
   for (let i = 0; i < comments; i++) {
     rows.push({
       id: `sim_comment_${batchId}_${i}`,
-      postId,
+      postId: post.id,
       type: 'COMMENT',
       batchId,
       label: 'SIMULATED',
@@ -164,7 +172,7 @@ app.post('/api/engagement/generate', requireAdmin, (req, res) => {
   for (let i = 0; i < reshares; i++) {
     rows.push({
       id: `sim_reshare_${batchId}_${i}`,
-      postId,
+      postId: post.id,
       type: 'RESHARE',
       batchId,
       label: 'SIMULATED',
@@ -219,7 +227,6 @@ app.listen(PORT, '127.0.0.1', () => {
   console.log(`\n======================================================`);
   console.log(`🚀 Mizizi Engagement Generator Backend API running!`);
   console.log(`📡 URL: http://localhost:${PORT}`);
-  console.log(`🔐 Admin Token: ${ADMIN_TOKEN}`);
   console.log(`✅ Development Mode — All records isolated as SIMULATED.`);
   console.log(`======================================================\n`);
 });
